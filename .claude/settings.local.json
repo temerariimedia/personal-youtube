@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wc:*)",
+      "Bash(find:*)",
+      "Bash(xargs -I {} sh -c 'wc -l \"\"{}\"\" | awk \"\"{print \\\\$1, \\\\\"\"{}\\\\\"\"}' ')",
+      "Bash(tree -L 3:*)"
+    ]
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "filesystem",
+    "playwright",
+    "gitmcp-docs",
+    "mcp-use-docs",
+    "playwright-docs",
+    "upstash-context7",
+    "crewai-docs",
+    "langchain-docs",
+    "figma-context-docs",
+    "fastapi-mcp-docs",
+    "claude-code-router-docs",
+    "executeautomation-playwright-docs",
+    "bmad-method-docs",
+    "awesome-claude-code",
+    "playwright-mcp-docs",
+    "figma-sds-docs",
+    "figma-code-connect-docs"
+  ]
+}
