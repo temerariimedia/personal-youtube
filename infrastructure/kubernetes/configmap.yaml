@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pvsp-config
+  namespace: pvsp
+data:
+  ENVIRONMENT: "production"
+  DATABASE_URL: "mysql+asyncpg://admin:${DB_PASSWORD}@pvsp-database:3306/pvsp"
+  REDIS_URL: "redis://pvsp-redis:6379/0"
+  ELASTICSEARCH_URL: "https://pvsp-search:9200"
+  AWS_REGION: "us-east-1"
+  S3_BUCKET_LANDING: "pvsp-landing-production"
+  S3_BUCKET_OUTPUT: "pvsp-output-production"
+  VIDEO_QUALITIES: "360p,720p,1080p"
+  FFMPEG_PATH: "/usr/bin/ffmpeg"
+  FFPROBE_PATH: "/usr/bin/ffprobe"

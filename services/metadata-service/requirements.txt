@@ -1,0 +1,6 @@
+grpcio>=1.60.0
+grpcio-tools>=1.60.0
+grpc-health-checking>=1.60.0
+pydantic-settings>=2.2.0
+sqlalchemy[asyncio]>=2.0.0
+asyncpg>=0.29.0

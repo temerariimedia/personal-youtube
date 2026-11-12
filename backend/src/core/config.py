@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     ffprobe_path: str = "ffprobe"
     video_qualities: List[str] = ["360p", "720p", "1080p"]
 
+    # Observability
+    log_level: str = "INFO"
+    log_format: str = "json"  # json or console
+    service_name: str = "pvsp-api"
+    jaeger_endpoint: str | None = None
+    prometheus_port: int = 9090
+
     @property
     def celery_broker_url(self) -> str:
         return self.redis_url

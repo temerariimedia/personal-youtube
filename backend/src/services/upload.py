@@ -69,10 +69,72 @@ def get_upload_info(upload_id: str) -> dict | None:
     return _active_uploads.get(upload_id)
 
 
+async def get_chunk_upload_url(
+    upload_id: str,
+    chunk_number: int,
+) -> str:
+    """Get presigned URL for direct S3 chunk upload.
+    
+    Args:
+        upload_id: Upload ID
+        chunk_number: Chunk number (1-indexed)
+        
+    Returns:
+        Presigned S3 URL for uploading the chunk
+    """
+    upload_info = _active_uploads[upload_id]
+    s3_key = upload_info["s3_key"]
+    
+    # Generate presigned URL for multipart upload part
+    url = s3_service.generate_presigned_upload_url(
+        key=s3_key,
+        upload_id=upload_id,
+        part_number=chunk_number,
+        expires_in=3600,  # 1 hour expiration
+    )
+    
+    return url
+
+
+async def report_chunk_upload(
+    upload_id: str,
+    chunk_number: int,
+    etag: str,
+) -> dict:
+    """Report chunk upload completion with ETag from direct S3 upload.
+    
+    Args:
+        upload_id: Upload ID
+        chunk_number: Chunk number (1-indexed)
+        etag: ETag returned from S3 upload
+        
+    Returns:
+        Upload status
+    """
+    upload_info = _active_uploads[upload_id]
+    
+    # Store part ETag for multipart completion
+    upload_info["uploaded_parts"].append({
+        "PartNumber": chunk_number,
+        "ETag": etag,
+    })
+    
+    return {
+        "success": True,
+        "chunk_number": chunk_number,
+        "uploaded_chunks": len(upload_info["uploaded_parts"]),
+        "total_chunks": upload_info["total_chunks"],
+    }
+
+
 async def upload_chunk(
     upload_id: str, chunk_number: int, chunk_data: bytes
 ) -> dict:
-    """Upload a chunk to S3."""
+    """Upload a chunk to S3 via proxy (DEPRECATED).
+    
+    This method is kept for backward compatibility but should be replaced
+    with direct-to-S3 uploads using get_chunk_upload_url.
+    """
     upload_info = _active_uploads[upload_id]
     s3_key = upload_info["s3_key"]
 

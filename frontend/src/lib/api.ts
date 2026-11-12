@@ -152,24 +152,50 @@ export const uploadApi = {
     chunkNumber: number,
     chunk: Blob
   ): Promise<{ success: boolean; chunk_number: number }> => {
-    const formData = new FormData();
-    formData.append("chunk", chunk);
-
-    // Cookies are sent automatically with credentials: "include"
-    const response = await fetch(
-      `${API_BASE}/upload/${uploadId}/chunk/${chunkNumber}`,
+    // Step 1: Get presigned URL from API
+    const urlResponse = await fetchApi<{ url: string; chunk_number: number }>(
+      `/upload/${uploadId}/chunk/${chunkNumber}/url`,
       {
-        method: "POST",
-        credentials: "include", // Include cookies in requests
-        body: formData,
+        method: "GET",
       }
     );
 
-    if (!response.ok) {
-      throw new ApiError(response.status, "Chunk upload failed");
+    const presignedUrl = urlResponse.url;
+
+    // Step 2: Upload chunk directly to S3 using PUT
+    const s3Response = await fetch(presignedUrl, {
+      method: "PUT",
+      body: chunk,
+      headers: {
+        "Content-Type": "application/octet-stream",
+      },
+    });
+
+    if (!s3Response.ok) {
+      throw new ApiError(s3Response.status, "S3 upload failed");
     }
 
-    return response.json();
+    // Step 3: Get ETag from S3 response
+    const etag = s3Response.headers.get("ETag");
+    if (!etag) {
+      throw new ApiError(500, "Missing ETag from S3 response");
+    }
+
+    // Step 4: Report ETag back to API
+    const completeResponse = await fetchApi<{
+      success: boolean;
+      chunk_number: number;
+      uploaded_chunks: number;
+      total_chunks: number;
+    }>(`/upload/${uploadId}/chunk/${chunkNumber}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ etag: etag.replace(/"/g, "") }), // Remove quotes from ETag
+    });
+
+    return {
+      success: completeResponse.success,
+      chunk_number: completeResponse.chunk_number,
+    };
   },
 
   complete: (

@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package upload;
+
+service UploadService {
+  rpc InitiateUpload(InitiateUploadRequest) returns (InitiateUploadResponse);
+  rpc UploadChunk(UploadChunkRequest) returns (UploadChunkResponse);
+  rpc CompleteUpload(CompleteUploadRequest) returns (CompleteUploadResponse);
+  rpc AbortUpload(AbortUploadRequest) returns (AbortUploadResponse);
+}
+
+message InitiateUploadRequest {
+  string filename = 1;
+  int64 file_size = 2;
+  string content_type = 3;
+}
+
+message InitiateUploadResponse {
+  string upload_id = 1;
+  string video_id = 2;
+  int32 chunk_size = 3;
+  int32 total_chunks = 4;
+}
+
+message UploadChunkRequest {
+  string upload_id = 1;
+  int32 chunk_number = 2;
+  bytes chunk_data = 3;
+}
+
+message UploadChunkResponse {
+  bool success = 1;
+  int32 chunk_number = 2;
+  int32 uploaded_chunks = 3;
+  int32 total_chunks = 4;
+}
+
+message CompleteUploadRequest {
+  string upload_id = 1;
+  string title = 2;
+  string description = 3;
+  repeated string tags = 4;
+}
+
+message CompleteUploadResponse {
+  bool success = 1;
+  string video_id = 2;
+  string status = 3;
+}
+
+message AbortUploadRequest {
+  string upload_id = 1;
+}
+
+message AbortUploadResponse {
+  bool success = 1;
+}

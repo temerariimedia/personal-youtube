@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transcode-service
+  namespace: pvsp
+  labels:
+    app: transcode-service
+    service: transcode
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: transcode-service
+  template:
+    metadata:
+      labels:
+        app: transcode-service
+    spec:
+      serviceAccountName: transcode-service
+      containers:
+      - name: transcode-service
+        image: pvsp/transcode-service:latest
+        ports:
+        - containerPort: 50052
+          name: grpc
+        envFrom:
+        - configMapRef:
+            name: pvsp-config
+        - secretRef:
+            name: pvsp-secrets
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "1000m"
+          limits:
+            memory: "4Gi"
+            cpu: "4000m"
+        livenessProbe:
+          grpc:
+            port: 50052
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          grpc:
+            port: 50052
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        volumeMounts:
+        - name: ffmpeg-binaries
+          mountPath: /usr/bin
+      volumes:
+      - name: ffmpeg-binaries
+        hostPath:
+          path: /usr/bin
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transcode-service
+  namespace: pvsp
+spec:
+  selector:
+    app: transcode-service
+  ports:
+  - name: grpc
+    port: 50052
+    targetPort: 50052
+  type: ClusterIP

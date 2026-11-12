@@ -7,6 +7,35 @@ on:
     branches: [main, master]
 
 jobs:
+  proto-generate:
+    name: Generate Proto Code
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install grpc-tools
+        run: |
+          pip install --upgrade pip
+          pip install grpcio-tools
+
+      - name: Generate proto code
+        run: python services/scripts/generate_protos.py
+
+      - name: Check for generated files
+        run: |
+          for service in upload transcode metadata search; do
+            if [ ! -d "services/${service}-service/proto/generated" ]; then
+              echo "Error: Generated code not found for ${service}-service"
+              exit 1
+            fi
+          done
+
   backend-lint:
     name: Backend Linting
     runs-on: ubuntu-latest
@@ -96,6 +125,16 @@ jobs:
           flags: backend
           name: backend-coverage
 
+      - name: Check coverage threshold
+        run: |
+          coverage=$(python -c "import xml.etree.ElementTree as ET; tree = ET.parse('coverage.xml'); root = tree.getroot(); print(root.attrib['line-rate'])")
+          threshold=0.80
+          if (( $(echo "$coverage < $threshold" | bc -l) )); then
+            echo "Coverage $coverage is below threshold $threshold"
+            exit 1
+          fi
+        continue-on-error: true
+
   frontend-lint:
     name: Frontend Linting
     runs-on: ubuntu-latest
@@ -124,3 +163,108 @@ jobs:
 
       - name: Run ESLint
         run: pnpm lint
+
+  build-images:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - backend
+          - frontend
+          - worker
+          - upload-service
+          - transcode-service
+          - metadata-service
+          - search-service
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./${{ matrix.service == 'backend' || matrix.service == 'worker' && 'backend' || 'services/' + matrix.service }}
+          file: ./${{ matrix.service == 'backend' && 'backend/Dockerfile' || matrix.service == 'worker' && 'backend/Dockerfile.worker' || 'services/' + matrix.service + '/Dockerfile' }}
+          push: false
+          tags: pvsp/${{ matrix.service }}:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pvsp_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install testcontainers
+
+      - name: Run integration tests
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/pvsp_test
+          JWT_SECRET_KEY: test-secret-key-for-ci
+          ENVIRONMENT: test
+        run: pytest tests/integration/ -v

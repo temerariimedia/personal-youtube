@@ -51,14 +51,31 @@ async def get_video(
 async def track_view(
     video_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
+    user_id: str | None = None,
+    session_id: str | None = None,
 ) -> dict:
-    """Track a video view."""
-    view_count = await video_service.increment_view_count(db, video_id)
+    """Track a video view using approximate counter.
 
-    if view_count is None:
+    Uses Redis HyperLogLog for scalable view counting.
+    """
+    from src.services.stats.view_counter import view_counter
+
+    # Verify video exists
+    video = await video_service.get_video_by_id_or_slug(db, video_id)
+    if not video:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Video not found",
         )
 
-    return {"success": True, "view_count": view_count}
+    # Increment view count using HyperLogLog
+    is_new = await view_counter.increment_view(video_id, user_id, session_id)
+
+    # Get current approximate count
+    view_count = await view_counter.get_view_count(video_id)
+
+    return {
+        "success": True,
+        "view_count": view_count,
+        "is_new_view": is_new,
+    }

@@ -100,6 +100,10 @@ class UploadChunkResponse(BaseModel):
     total_chunks: int
 
 
+class UploadChunkCompleteRequest(BaseModel):
+    etag: str = Field(..., description="ETag from S3 upload response")
+
+
 class UploadCompleteRequest(BaseModel):
     title: str = Field(..., max_length=255)
     description: Optional[str] = None

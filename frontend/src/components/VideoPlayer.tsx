@@ -12,6 +12,14 @@ interface VideoPlayerProps {
   onPlay?: () => void;
 }
 
+interface QualityLevel {
+  level: number;
+  height: number;
+  width: number;
+  bitrate: number;
+  name: string;
+}
+
 export function VideoPlayer({
   src,
   poster,
@@ -24,6 +32,9 @@ export function VideoPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [availableQualities, setAvailableQualities] = useState<QualityLevel[]>([]);
+  const [currentQuality, setCurrentQuality] = useState<number | null>(null);
+  const [showQualityMenu, setShowQualityMenu] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -62,9 +73,35 @@ export function VideoPlayer({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setIsLoading(false);
+        
+        // Extract available quality levels
+        const levels: QualityLevel[] = hls.levels.map((level, index) => ({
+          level: index,
+          height: level.height || 0,
+          width: level.width || 0,
+          bitrate: level.bitrate || 0,
+          name: level.height ? `${level.height}p` : "Auto",
+        }));
+        
+        // Add "Auto" option
+        levels.unshift({
+          level: -1,
+          height: 0,
+          width: 0,
+          bitrate: 0,
+          name: "Auto",
+        });
+        
+        setAvailableQualities(levels);
+        setCurrentQuality(hls.currentLevel);
+        
         if (autoPlay) {
           video.play().catch(console.error);
         }
+      });
+      
+      hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+        setCurrentQuality(hls.currentLevel);
       });
 
       hls.on(Hls.Events.ERROR, (event, data) => {
@@ -116,6 +153,22 @@ export function VideoPlayer({
     }
   };
 
+  const handleQualityChange = (level: number) => {
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = level;
+      setCurrentQuality(level);
+      setShowQualityMenu(false);
+    }
+  };
+
+  const getCurrentQualityName = (): string => {
+    if (currentQuality === null || currentQuality === -1) {
+      return "Auto";
+    }
+    const quality = availableQualities.find((q) => q.level === currentQuality);
+    return quality?.name || "Auto";
+  };
+
   return (
     <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
       {isLoading && (
@@ -140,6 +193,44 @@ export function VideoPlayer({
         onEnded={handleEnded}
         onPlay={handlePlay}
       />
+
+      {/* Quality Selector */}
+      {availableQualities.length > 0 && (
+        <div className="absolute bottom-16 right-4 z-20">
+          <div className="relative">
+            <button
+              onClick={() => setShowQualityMenu(!showQualityMenu)}
+              className="px-3 py-1.5 bg-black/70 hover:bg-black/90 text-white text-sm rounded backdrop-blur-sm transition-colors"
+              aria-label="Quality selector"
+            >
+              Quality: {getCurrentQualityName()}
+            </button>
+
+            {showQualityMenu && (
+              <div className="absolute bottom-full right-0 mb-2 bg-black/90 backdrop-blur-sm rounded overflow-hidden min-w-[120px] shadow-lg">
+                {availableQualities.map((quality) => (
+                  <button
+                    key={quality.level}
+                    onClick={() => handleQualityChange(quality.level)}
+                    className={`w-full px-4 py-2 text-left text-sm text-white hover:bg-white/10 transition-colors ${
+                      currentQuality === quality.level
+                        ? "bg-white/20 font-semibold"
+                        : ""
+                    }`}
+                  >
+                    {quality.name}
+                    {quality.height > 0 && (
+                      <span className="text-xs text-white/60 ml-2">
+                        ({Math.round(quality.bitrate / 1000)}k)
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

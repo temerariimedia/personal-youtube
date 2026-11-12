@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.deps import AdminDep
 from src.core.database import get_db
 from src.schemas.video import (
+    UploadChunkCompleteRequest,
+    UploadChunkCompleteRequest,
     UploadCompleteRequest,
     UploadCompleteResponse,
     UploadInitiateRequest,
@@ -34,14 +36,17 @@ async def initiate_upload(
     return await upload_service.initiate_upload(db, data)
 
 
-@router.post("/{upload_id}/chunk/{chunk_number}")
-async def upload_chunk(
+@router.get("/{upload_id}/chunk/{chunk_number}/url")
+async def get_chunk_upload_url(
     upload_id: str,
     chunk_number: int,
-    chunk: UploadFile,
     admin: AdminDep,
 ) -> dict:
-    """Upload a chunk (admin only)."""
+    """Get presigned URL for direct S3 chunk upload (admin only).
+    
+    Returns a presigned URL that the client can use to upload the chunk
+    directly to S3, avoiding the upload proxy anti-pattern.
+    """
     upload_info = upload_service.get_upload_info(upload_id)
 
     if not upload_info:
@@ -56,8 +61,74 @@ async def upload_chunk(
             detail=f"Invalid chunk number. Must be 1-{upload_info['total_chunks']}",
         )
 
-    chunk_data = await chunk.read()
-    return await upload_service.upload_chunk(upload_id, chunk_number, chunk_data)
+    url = await upload_service.get_chunk_upload_url(upload_id, chunk_number)
+    return {"url": url, "chunk_number": chunk_number}
+
+
+@router.post("/{upload_id}/chunk/{chunk_number}/complete")
+async def report_chunk_upload(
+    upload_id: str,
+    chunk_number: int,
+    data: UploadChunkCompleteRequest,
+    admin: AdminDep,
+) -> dict:
+    """Report chunk upload completion with ETag (admin only).
+    
+    Called after client uploads chunk directly to S3 to track the ETag.
+    """
+    upload_info = upload_service.get_upload_info(upload_id)
+
+    if not upload_info:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Upload not found or expired",
+        )
+
+    return await upload_service.report_chunk_upload(upload_id, chunk_number, data.etag)
+
+
+@router.get("/{upload_id}/chunk/{chunk_number}/url")
+async def get_chunk_upload_url(
+    upload_id: str,
+    chunk_number: int,
+    admin: AdminDep,
+) -> dict:
+    """Get presigned URL for direct chunk upload (admin only)."""
+    upload_info = upload_service.get_upload_info(upload_id)
+
+    if not upload_info:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Upload not found or expired",
+        )
+
+    if chunk_number < 1 or chunk_number > upload_info["total_chunks"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid chunk number. Must be 1-{upload_info['total_chunks']}",
+        )
+
+    url = await upload_service.get_chunk_upload_url(upload_id, chunk_number)
+    return {"url": url, "chunk_number": chunk_number}
+
+
+@router.post("/{upload_id}/chunk/{chunk_number}/complete")
+async def complete_chunk_upload(
+    upload_id: str,
+    chunk_number: int,
+    data: UploadChunkCompleteRequest,
+    admin: AdminDep,
+) -> dict:
+    """Report chunk upload completion (admin only)."""
+    upload_info = upload_service.get_upload_info(upload_id)
+
+    if not upload_info:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Upload not found or expired",
+        )
+
+    return await upload_service.report_chunk_upload(upload_id, chunk_number, data.etag)
 
 
 @router.post("/{upload_id}/complete", response_model=UploadCompleteResponse)

@@ -1,0 +1,16 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: random-pod-termination
+  namespace: pvsp
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - pvsp
+    labelSelectors:
+      app: metadata-service
+  scheduler:
+    cron: "@every 5m"
+  duration: "10s"

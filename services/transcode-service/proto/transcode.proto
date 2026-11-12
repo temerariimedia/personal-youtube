@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package transcode;
+
+service TranscodeService {
+  rpc ProcessVideo(ProcessVideoRequest) returns (ProcessVideoResponse);
+  rpc ProcessChunk(ProcessChunkRequest) returns (ProcessChunkResponse);
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+message ProcessVideoRequest {
+  string video_id = 1;
+  string s3_key = 2;
+  bool use_distributed = 3;
+}
+
+message ProcessVideoResponse {
+  string video_id = 1;
+  string status = 2;
+  int32 duration = 3;
+  repeated string qualities = 4;
+  string manifest_key = 5;
+  string thumbnail_key = 6;
+}
+
+message ProcessChunkRequest {
+  string video_id = 1;
+  int32 chunk_index = 2;
+  string chunk_s3_key = 3;
+  string quality = 4;
+  map<string, string> preset = 5;
+}
+
+message ProcessChunkResponse {
+  int32 chunk_index = 1;
+  string status = 2;
+  string result_s3_key = 3;
+}
+
+message GetStatusRequest {
+  string video_id = 1;
+}
+
+message GetStatusResponse {
+  string video_id = 1;
+  string status = 2;
+  float progress = 3;
+  string error_message = 4;
+}

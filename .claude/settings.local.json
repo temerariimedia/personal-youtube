@@ -4,7 +4,13 @@
       "Bash(wc:*)",
       "Bash(find:*)",
       "Bash(xargs -I {} sh -c 'wc -l \"\"{}\"\" | awk \"\"{print \\\\$1, \\\\\"\"{}\\\\\"\"}' ')",
-      "Bash(tree -L 3:*)"
+      "Bash(tree -L 3:*)",
+      "Bash(dir \"C:\\\\Users\\\\temer\\\\clients\\\\personal-youtube\\\\backend\\\\tests\")",
+      "Bash(python -m pytest:*)",
+      "Bash(pytest:*)",
+      "Bash(timeout 10 python:*)",
+      "Bash(timeout 15 python:*)",
+      "Bash(dir /b \"C:\\\\Users\\\\temer\\\\clients\\\\personal-youtube\\\\services\")"
     ]
   },
   "enableAllProjectMcpServers": true,

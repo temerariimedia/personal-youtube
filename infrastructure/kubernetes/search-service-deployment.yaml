@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-service
+  namespace: pvsp
+  labels:
+    app: search-service
+    service: search
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: search-service
+  template:
+    metadata:
+      labels:
+        app: search-service
+    spec:
+      serviceAccountName: search-service
+      containers:
+      - name: search-service
+        image: pvsp/search-service:latest
+        ports:
+        - containerPort: 50054
+          name: grpc
+        - containerPort: 8000
+          name: http
+        envFrom:
+        - configMapRef:
+            name: pvsp-config
+        - secretRef:
+            name: pvsp-secrets
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "1000m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: search-service
+  namespace: pvsp
+spec:
+  selector:
+    app: search-service
+  ports:
+  - name: grpc
+    port: 50054
+    targetPort: 50054
+  - name: http
+    port: 8000
+    targetPort: 8000
+  type: ClusterIP

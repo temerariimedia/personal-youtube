@@ -1,0 +1,17 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: network-partition
+  namespace: pvsp
+spec:
+  action: partition
+  mode: one
+  selector:
+    namespaces:
+      - pvsp
+    labelSelectors:
+      app: search-service
+  direction: both
+  scheduler:
+    cron: "@every 10m"
+  duration: "30s"

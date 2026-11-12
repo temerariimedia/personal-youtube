@@ -68,3 +68,6 @@ temp/
 
 # Uploaded files (local dev)
 uploads/
+
+# Generated gRPC code
+services/*/proto/generated/

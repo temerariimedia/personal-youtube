@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package metadata;
+
+service MetadataService {
+  rpc GetVideo(GetVideoRequest) returns (GetVideoResponse);
+  rpc ListVideos(ListVideosRequest) returns (ListVideosResponse);
+  rpc UpdateVideo(UpdateVideoRequest) returns (UpdateVideoResponse);
+  rpc DeleteVideo(DeleteVideoRequest) returns (DeleteVideoResponse);
+}
+
+message GetVideoRequest {
+  string video_id = 1;
+}
+
+message GetVideoResponse {
+  Video video = 1;
+}
+
+message ListVideosRequest {
+  int32 page = 1;
+  int32 per_page = 2;
+  string tag = 3;
+}
+
+message ListVideosResponse {
+  repeated Video videos = 1;
+  int32 total = 2;
+  int32 page = 3;
+  int32 per_page = 4;
+}
+
+message UpdateVideoRequest {
+  string video_id = 1;
+  string title = 2;
+  string description = 3;
+  repeated string tags = 4;
+  bool is_public = 5;
+}
+
+message UpdateVideoResponse {
+  Video video = 1;
+}
+
+message DeleteVideoRequest {
+  string video_id = 1;
+}
+
+message DeleteVideoResponse {
+  bool success = 1;
+}
+
+message Video {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string slug = 4;
+  repeated string tags = 5;
+  string status = 6;
+  bool is_public = 7;
+  int32 view_count = 8;
+  int32 duration = 9;
+  int32 width = 10;
+  int32 height = 11;
+  string manifest_key = 12;
+  string thumbnail_key = 13;
+}

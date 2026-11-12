@@ -1,0 +1,46 @@
+# Prometheus Operator installation via Helm
+# This is a placeholder - in production, use Helm chart:
+# helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+# helm repo update
+# helm install prometheus prometheus-community/kube-prometheus-stack \
+#   --namespace monitoring \
+#   --create-namespace \
+#   --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+# ServiceMonitor for PVSP backend
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pvsp-backend
+  namespace: pvsp
+  labels:
+    app: pvsp-backend
+spec:
+  selector:
+    matchLabels:
+      app: pvsp-backend
+  endpoints:
+  - port: http
+    path: /metrics
+    interval: 30s
+---
+# ServiceMonitor for gRPC services
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pvsp-services
+  namespace: pvsp
+  labels:
+    app: pvsp-services
+spec:
+  selector:
+    matchLabels:
+      monitoring: enabled
+  endpoints:
+  - port: grpc
+    interval: 30s

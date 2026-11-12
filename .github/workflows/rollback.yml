@@ -1,0 +1,58 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Git revision (SHA) to rollback to'
+        required: true
+        type: string
+      environment:
+        description: 'Environment to rollback'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+
+jobs:
+  rollback:
+    name: Rollback Deployment
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.revision }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig
+        run: |
+          aws eks update-kubeconfig --name pvsp-cluster --region ${{ env.AWS_REGION }}
+
+      - name: Rollback deployments
+        run: |
+          for service in backend frontend worker upload-service transcode-service metadata-service search-service; do
+            # Rollback to previous revision
+            kubectl set image deployment/$service $service=${{ env.ECR_REGISTRY }}/pvsp-cluster-$service:${{ github.event.inputs.revision }} -n pvsp
+            
+            # Wait for rollout
+            kubectl rollout status deployment/$service -n pvsp --timeout=10m
+          done
+
+      - name: Verify rollback
+        run: |
+          echo "Rolled back to revision ${{ github.event.inputs.revision }}"
+          kubectl get deployments -n pvsp -o wide

@@ -113,8 +113,8 @@ async def login(data: LoginRequest, response: Response) -> LoginResponse:
         )
 
 
-@router.post("/verify-mfa")
-async def verify_mfa(data: MFAVerifyRequest, response: Response) -> dict:
+@router.post("/verify-mfa", response_model=TokenResponse)
+async def verify_mfa(data: MFAVerifyRequest, response: Response) -> TokenResponse:
     """Verify MFA code and set authentication cookies."""
     # Check pending MFA
     if data.mfa_token not in pending_mfa:
@@ -150,15 +150,19 @@ async def verify_mfa(data: MFAVerifyRequest, response: Response) -> dict:
     # Set HttpOnly cookies
     set_auth_cookies(response, access_token, refresh_token)
 
-    return {"success": True, "message": "Authentication successful"}
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer"
+    )
 
 
-@router.post("/refresh")
+@router.post("/refresh", response_model=TokenResponse)
 async def refresh_token(
     request: Request,
     response: Response,
     data: RefreshRequest | None = None,
-) -> dict:
+) -> TokenResponse:
     """Refresh access token using refresh token from cookie or request body."""
     # Try to get refresh token from cookie first, then from request body
     refresh_token_value = None
@@ -200,7 +204,11 @@ async def refresh_token(
     # Set HttpOnly cookies
     set_auth_cookies(response, access_token, new_refresh_token)
 
-    return {"success": True, "message": "Token refreshed"}
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=new_refresh_token,
+        token_type="bearer"
+    )
 
 
 @router.post("/logout")

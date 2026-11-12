@@ -1,4 +1,7 @@
-"""Video transcoding tasks using FFmpeg."""
+"""Video transcoding tasks using FFmpeg.
+
+Supports both traditional monolithic transcoding and distributed chunk-based transcoding.
+"""
 
 import json
 import os
@@ -12,6 +15,10 @@ from celery import shared_task
 
 from src.core.config import settings
 from src.services.s3 import s3_service
+from src.services.transcode.analyzer import analyzer
+from src.services.transcode.chunker import chunker
+from src.services.transcode.stitcher import stitcher
+from src.services.transcode.worker_pool import WorkerPool, WorkerType
 
 # Quality presets for transcoding
 QUALITY_PRESETS = {
@@ -42,15 +49,24 @@ QUALITY_PRESETS = {
 }
 
 
-def get_video_info(file_path: str) -> dict[str, Any]:
-    """Get video metadata using ffprobe."""
+def get_video_info(input_source: str) -> dict[str, Any]:
+    """Get video metadata using ffprobe.
+    
+    Supports both local file paths and S3 HTTP URLs for streaming.
+    
+    Args:
+        input_source: Local file path or S3 presigned URL
+        
+    Returns:
+        Video metadata dictionary
+    """
     cmd = [
         settings.ffprobe_path,
         "-v", "quiet",
         "-print_format", "json",
         "-show_format",
         "-show_streams",
-        file_path,
+        input_source,  # Can be file path or HTTP URL
     ]
 
     result = subprocess.run(cmd, capture_output=True, text=True, check=True)
@@ -80,16 +96,24 @@ def get_video_info(file_path: str) -> dict[str, Any]:
 
 
 def extract_thumbnail(
-    input_path: str,
+    input_source: str,
     output_path: str,
     time_offset: int = 5,
 ) -> None:
-    """Extract a thumbnail from the video."""
+    """Extract a thumbnail from the video.
+    
+    Supports both local file paths and S3 HTTP URLs for streaming.
+    
+    Args:
+        input_source: Local file path or S3 presigned URL
+        output_path: Path to save thumbnail
+        time_offset: Time offset in seconds
+    """
     cmd = [
         settings.ffmpeg_path,
         "-y",
         "-ss", str(time_offset),
-        "-i", input_path,
+        "-i", input_source,  # Can be file path or HTTP URL
         "-vframes", "1",
         "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2",
         "-q:v", "2",
@@ -100,12 +124,26 @@ def extract_thumbnail(
 
 
 def transcode_to_hls(
-    input_path: str,
+    input_source: str,
     output_dir: str,
     quality: str,
     preset: dict[str, Any],
 ) -> str:
-    """Transcode video to HLS format at specified quality."""
+    """Transcode video to HLS format at specified quality.
+    
+    Supports both local file paths and S3 HTTP URLs for streaming.
+    FFmpeg can stream directly from HTTP URLs, eliminating the need
+    to download large files before processing.
+    
+    Args:
+        input_source: Local file path or S3 presigned URL
+        output_dir: Directory for output files
+        quality: Quality level (360p, 720p, etc.)
+        preset: Encoding preset dictionary
+        
+    Returns:
+        Path to generated playlist file
+    """
     output_path = os.path.join(output_dir, quality)
     os.makedirs(output_path, exist_ok=True)
 
@@ -115,7 +153,7 @@ def transcode_to_hls(
     cmd = [
         settings.ffmpeg_path,
         "-y",
-        "-i", input_path,
+        "-i", input_source,  # Can be file path or HTTP URL - FFmpeg streams automatically
         # Video settings
         "-vf", f"scale={preset['width']}:{preset['height']}:force_original_aspect_ratio=decrease,pad={preset['width']}:{preset['height']}:(ow-iw)/2:(oh-ih)/2",
         "-c:v", "libx264",
@@ -168,15 +206,44 @@ def create_master_manifest(
 
 
 @shared_task(bind=True, max_retries=3)
-def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
+def process_video(
+    self,
+    video_id: str,
+    s3_key: str,
+    use_distributed: bool = True,
+) -> dict[str, Any]:
     """Process a video: transcode to HLS and extract thumbnail.
+
+    Supports both distributed chunk-based transcoding and traditional monolithic transcoding.
 
     Args:
         video_id: The video ID
         s3_key: The S3 key of the source video
+        use_distributed: Whether to use distributed transcoding (default: True)
 
     Returns:
         Processing results including output keys
+    """
+    if use_distributed:
+        return distributed_process_video(self, video_id, s3_key)
+    else:
+        return monolithic_process_video(self, video_id, s3_key)
+
+
+def distributed_process_video(
+    task_instance: Any,
+    video_id: str,
+    s3_key: str,
+) -> dict[str, Any]:
+    """Process video using distributed chunk-based transcoding.
+
+    Args:
+        task_instance: Celery task instance for retries
+        video_id: Video ID
+        s3_key: S3 key of source video
+
+    Returns:
+        Processing results
     """
     from src.core.database import AsyncSessionLocal
     from src.models import Video, VideoQuality, VideoStatus
@@ -191,21 +258,187 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                     video.error_message = error
                 await session.commit()
 
-    # Create temp directory for processing
-    work_dir = tempfile.mkdtemp(prefix=f"pvsp_{video_id}_")
+    work_dir = tempfile.mkdtemp(prefix=f"pvsp_dist_{video_id}_")
 
     try:
         # Update status to processing
         asyncio.run(update_status(VideoStatus.PROCESSING.value))
 
-        # Download source video
-        source_path = os.path.join(work_dir, "source")
+        # Step 1: Generate presigned URL and stream from S3 (no download)
+        s3_url = s3_service.generate_presigned_url(
+            s3_key,
+            bucket=s3_service.landing_bucket,
+            expires_in=7200,  # 2 hours
+        )
+
+        # For complexity analysis, we still need local file (or implement streaming analysis)
+        # For now, download only for analysis, then use streaming for transcoding
+        source_path = os.path.join(work_dir, "source.mp4")
         s3_service.download_file(s3_key, source_path)
 
-        # Get video info
-        video_info = get_video_info(source_path)
+        # Analyze video complexity for per-title encoding
+        complexity = analyzer.analyze_complexity(source_path)
+        video_info = analyzer._get_video_info(source_path)
+        
+        # Clean up downloaded file - we'll stream from S3 for transcoding
+        os.remove(source_path)
 
-        # Determine which qualities to encode based on source resolution
+        # Step 2: Split video into chunks
+        chunk_result = chunker.process_video(video_id, s3_key, work_dir)
+        chunks = chunk_result["chunks"]
+
+        # Step 3: Determine quality ladder and optimize bitrates
+        source_resolution = (video_info["width"], video_info["height"])
+        qualities_to_encode = analyzer.determine_quality_ladder(
+            source_resolution,
+            complexity,
+        )
+
+        # Calculate optimized presets
+        optimized_presets = analyzer.calculate_optimal_bitrates(
+            complexity,
+            QUALITY_PRESETS,
+        )
+
+        # Step 4: Submit chunk jobs to distributed workers
+        worker_pool = WorkerPool(WorkerType.LAMBDA)
+        quality_job_results = {}
+
+        for quality in qualities_to_encode:
+            preset = optimized_presets.get(quality, QUALITY_PRESETS[quality])
+            jobs = worker_pool.submit_chunk_jobs(
+                video_id,
+                chunks,
+                quality,
+                preset,
+            )
+            quality_job_results[quality] = jobs
+
+        # Step 5: Wait for jobs to complete (in production, use async polling)
+        completed_results = {}
+        for quality, jobs in quality_job_results.items():
+            completed = worker_pool.wait_for_jobs(jobs)
+            completed_results[quality] = completed
+
+        # Step 6: Stitch chunks for each quality
+        stitched_result = stitcher.process_all_qualities(
+            video_id,
+            completed_results,
+            work_dir,
+        )
+
+        # Step 7: Extract thumbnail
+        thumbnail_path = os.path.join(work_dir, "thumbnail.jpg")
+        thumbnail_time = min(5, video_info["duration"] // 4) if video_info["duration"] > 0 else 0
+        extract_thumbnail(source_path, thumbnail_path, thumbnail_time)
+
+        # Upload thumbnail
+        thumbnail_key = f"videos/{video_id}/thumbnail.jpg"
+        s3_service.upload_file(
+            thumbnail_path,
+            thumbnail_key,
+            bucket=s3_service.output_bucket,
+            content_type="image/jpeg",
+        )
+
+        # Step 8: Update database
+        async def save_results() -> None:
+            async with AsyncSessionLocal() as session:
+                video = await session.get(Video, video_id)
+                if video:
+                    video.status = VideoStatus.READY.value
+                    video.duration = video_info["duration"]
+                    video.width = video_info["width"]
+                    video.height = video_info["height"]
+                    video.manifest_key = stitched_result["master_manifest_s3_key"]
+                    video.thumbnail_key = thumbnail_key
+
+                    # Add quality records
+                    for quality, stitched in stitched_result["qualities"].items():
+                        preset = optimized_presets.get(quality, QUALITY_PRESETS[quality])
+                        vq = VideoQuality(
+                            video_id=video_id,
+                            quality=quality,
+                            width=preset["width"],
+                            height=preset["height"],
+                            bitrate=int(preset["bitrate"].replace("k", "")),
+                            s3_key=stitched["playlist_s3_key"],
+                        )
+                        session.add(vq)
+
+                    await session.commit()
+
+        asyncio.run(save_results())
+
+        # Delete source file
+        s3_service.delete_file(s3_key)
+
+        return {
+            "video_id": video_id,
+            "status": "ready",
+            "duration": video_info["duration"],
+            "qualities": qualities_to_encode,
+            "manifest_key": stitched_result["master_manifest_s3_key"],
+            "thumbnail_key": thumbnail_key,
+            "complexity_score": complexity["complexity_score"],
+            "optimization_savings": sum(
+                float(preset.get("optimization_savings", "0%").replace("%", ""))
+                for preset in optimized_presets.values()
+            ) / len(optimized_presets) if optimized_presets else 0,
+        }
+
+    except Exception as e:
+        asyncio.run(update_status(VideoStatus.FAILED.value, str(e)))
+        raise task_instance.retry(exc=e, countdown=60)
+
+    finally:
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir)
+
+
+def monolithic_process_video(
+    task_instance: Any,
+    video_id: str,
+    s3_key: str,
+) -> dict[str, Any]:
+    """Process video using traditional monolithic transcoding (backward compatibility).
+
+    Args:
+        task_instance: Celery task instance
+        video_id: Video ID
+        s3_key: S3 key of source video
+
+    Returns:
+        Processing results
+    """
+    from src.core.database import AsyncSessionLocal
+    from src.models import Video, VideoQuality, VideoStatus
+    import asyncio
+
+    async def update_status(status: str, error: str | None = None) -> None:
+        async with AsyncSessionLocal() as session:
+            video = await session.get(Video, video_id)
+            if video:
+                video.status = status
+                if error:
+                    video.error_message = error
+                await session.commit()
+
+    work_dir = tempfile.mkdtemp(prefix=f"pvsp_{video_id}_")
+
+    try:
+        asyncio.run(update_status(VideoStatus.PROCESSING.value))
+
+        # Generate presigned S3 URL for streaming (no download required)
+        s3_url = s3_service.generate_presigned_url(
+            s3_key,
+            bucket=s3_service.landing_bucket,
+            expires_in=7200,  # 2 hours should be enough for transcoding
+        )
+
+        # Stream directly from S3 URL - no local download needed
+        video_info = get_video_info(s3_url)
+
         source_height = video_info["height"]
         qualities_to_encode = []
         for quality in settings.video_qualities:
@@ -214,16 +447,16 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                 qualities_to_encode.append(quality)
 
         if not qualities_to_encode:
-            qualities_to_encode = ["360p"]  # Always encode at least 360p
+            qualities_to_encode = ["360p"]
 
         output_dir = os.path.join(work_dir, "output")
         os.makedirs(output_dir, exist_ok=True)
 
-        # Transcode to each quality
         quality_results = []
         for quality in qualities_to_encode:
             preset = QUALITY_PRESETS[quality]
-            transcode_to_hls(source_path, output_dir, quality, preset)
+            # Stream from S3 URL instead of local file
+            transcode_to_hls(s3_url, output_dir, quality, preset)
 
             quality_results.append({
                 "quality": quality,
@@ -232,18 +465,15 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                 "bitrate": int(preset["bitrate"].replace("k", "")),
             })
 
-        # Create master manifest
         create_master_manifest(output_dir, qualities_to_encode)
 
-        # Extract thumbnail
         thumbnail_path = os.path.join(work_dir, "thumbnail.jpg")
         thumbnail_time = min(5, video_info["duration"] // 4) if video_info["duration"] > 0 else 0
-        extract_thumbnail(source_path, thumbnail_path, thumbnail_time)
+        # Stream from S3 URL for thumbnail extraction
+        extract_thumbnail(s3_url, thumbnail_path, thumbnail_time)
 
-        # Upload outputs to S3
         output_prefix = f"videos/{video_id}"
 
-        # Upload HLS files
         for root, dirs, files in os.walk(output_dir):
             for file in files:
                 local_path = os.path.join(root, file)
@@ -258,7 +488,6 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                     content_type=content_type,
                 )
 
-        # Upload thumbnail
         thumbnail_key = f"{output_prefix}/thumbnail.jpg"
         s3_service.upload_file(
             thumbnail_path,
@@ -267,7 +496,6 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
             content_type="image/jpeg",
         )
 
-        # Update database with results
         async def save_results() -> None:
             async with AsyncSessionLocal() as session:
                 video = await session.get(Video, video_id)
@@ -279,7 +507,6 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                     video.manifest_key = f"{output_prefix}/manifest.m3u8"
                     video.thumbnail_key = thumbnail_key
 
-                    # Add quality records
                     for qr in quality_results:
                         vq = VideoQuality(
                             video_id=video_id,
@@ -294,8 +521,6 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
                     await session.commit()
 
         asyncio.run(save_results())
-
-        # Delete source file from landing bucket
         s3_service.delete_file(s3_key)
 
         return {
@@ -308,13 +533,66 @@ def process_video(self, video_id: str, s3_key: str) -> dict[str, Any]:
         }
 
     except Exception as e:
-        # Update status to failed
         asyncio.run(update_status(VideoStatus.FAILED.value, str(e)))
-
-        # Retry on transient errors
-        raise self.retry(exc=e, countdown=60)
+        raise task_instance.retry(exc=e, countdown=60)
 
     finally:
-        # Clean up temp directory
+        if os.path.exists(work_dir):
+            shutil.rmtree(work_dir)
+
+
+@shared_task(bind=True, max_retries=3)
+def process_chunk(self, payload: dict[str, Any]) -> dict[str, Any]:
+    """Process a single video chunk (for distributed workers).
+
+    Args:
+        payload: Chunk processing payload with video_id, chunk_index, etc.
+
+    Returns:
+        Chunk processing result
+    """
+    video_id = payload["video_id"]
+    chunk_index = payload["chunk_index"]
+    chunk_s3_key = payload["chunk_s3_key"]
+    quality = payload["quality"]
+    preset = payload["preset"]
+    output_s3_prefix = payload["output_s3_prefix"]
+
+    work_dir = tempfile.mkdtemp(prefix=f"chunk_{video_id}_{chunk_index}_")
+
+    try:
+        # Download chunk
+        chunk_path = os.path.join(work_dir, "chunk.mp4")
+        s3_service.download_file(chunk_s3_key, chunk_path)
+
+        # Transcode chunk to target quality
+        output_dir = os.path.join(work_dir, "output")
+        os.makedirs(output_dir, exist_ok=True)
+
+        playlist_path = transcode_to_hls(chunk_path, output_dir, quality, preset)
+
+        # Upload transcoded chunk segments
+        result_s3_key = f"{output_s3_prefix}/chunk_{chunk_index:06d}.ts"
+
+        # Find the first TS segment (simplified - in production, handle all segments)
+        for root, dirs, files in os.walk(output_dir):
+            for file in files:
+                if file.endswith(".ts"):
+                    local_path = os.path.join(root, file)
+                    s3_service.upload_file(
+                        local_path,
+                        result_s3_key,
+                        bucket=s3_service.output_bucket,
+                        content_type="video/MP2T",
+                    )
+                    break
+
+        return {
+            "chunk_index": chunk_index,
+            "status": "completed",
+            "result_s3_key": result_s3_key,
+        }
+
+    finally:
         if os.path.exists(work_dir):
             shutil.rmtree(work_dir)

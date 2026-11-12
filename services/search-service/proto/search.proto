@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package search;
+
+service SearchService {
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc IndexVideo(IndexVideoRequest) returns (IndexVideoResponse);
+  rpc DeleteVideo(DeleteVideoRequest) returns (DeleteVideoResponse);
+}
+
+message SearchRequest {
+  string query = 1;
+  int32 page = 2;
+  int32 per_page = 3;
+  bool use_vector = 4;
+}
+
+message SearchResponse {
+  string query = 1;
+  repeated SearchResult results = 2;
+  int32 total = 3;
+  int32 page = 4;
+  int32 per_page = 5;
+}
+
+message SearchResult {
+  string video_id = 1;
+  string title = 2;
+  string description = 3;
+  float score = 4;
+  string slug = 5;
+}
+
+message IndexVideoRequest {
+  string video_id = 1;
+  string title = 2;
+  string description = 3;
+  repeated string tags = 4;
+  map<string, string> metadata = 5;
+}
+
+message IndexVideoResponse {
+  bool success = 1;
+}
+
+message DeleteVideoRequest {
+  string video_id = 1;
+}
+
+message DeleteVideoResponse {
+  bool success = 1;
+}

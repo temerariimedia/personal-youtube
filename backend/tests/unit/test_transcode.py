@@ -114,7 +114,9 @@ class TestTranscodeToHLS:
         """Test transcoding for all quality presets."""
         for quality, preset in QUALITY_PRESETS.items():
             playlist_path = transcode_to_hls(temp_video_file, temp_dir, quality, preset)
-            assert playlist_path.endswith(f"{quality}/playlist.m3u8")
+            # Use os.path.join for cross-platform path comparison
+            expected_suffix = os.path.join(quality, "playlist.m3u8")
+            assert playlist_path.endswith(expected_suffix)
             assert os.path.dirname(playlist_path) == os.path.join(temp_dir, quality)
 
 

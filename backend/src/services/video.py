@@ -125,14 +125,24 @@ async def get_video_by_id_or_slug(db: AsyncSession, video_id: str) -> Video | No
 
 
 async def increment_view_count(db: AsyncSession, video_id: str) -> int | None:
-    """Increment view count and return new count."""
+    """Increment view count and return new count.
+
+    DEPRECATED: Use view_counter service instead for scalable counting.
+    This method is kept for backward compatibility.
+    """
+    from src.services.stats.view_counter import view_counter
+
+    # Use approximate counter instead of direct DB update
+    await view_counter.increment_view(video_id)
+    count = await view_counter.get_view_count(video_id)
+
+    # Optionally update DB for eventual consistency
     query = select(Video).where(Video.id == video_id)
     result = await db.execute(query)
     video = result.scalar_one_or_none()
 
-    if not video:
-        return None
+    if video:
+        video.view_count = count
+        await db.commit()
 
-    video.view_count += 1
-    await db.commit()
-    return video.view_count
+    return count
